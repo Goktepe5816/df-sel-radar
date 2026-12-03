@@ -378,13 +378,13 @@ def wpc_yuksek():
     for m in re.finditer(r'THERE IS A HIGH RISK OF EXCESSIVE RAINFALL[^.]*\.\.\.', t):
         yield 16, f"wpc:{DAY}:{m.group(0)[:60]}", '🟥 WPC 4/4 YÜKSEK RİSK (ani sel)', ' '.join(m.group(0).split())[:180], 'https://www.wpc.ncep.noaa.gov/qpf/excessive_rainfall_outlook_ero.php'
 
-def gonder(mesaj):
+def gonder(mesaj, sesli=True):
     if os.environ.get('TG_BOT_TOKEN'):  # bulut (GitHub Actions secrets)
         cfg = {'bot_token': os.environ['TG_BOT_TOKEN'], 'chat_id': os.environ['TG_CHAT_ID']}
     else:
         cfg = dict(l.strip().split('=', 1) for l in open(TG) if '=' in l)
     veri = urllib.parse.urlencode({'chat_id': cfg['chat_id'], 'text': mesaj, 'parse_mode': 'HTML',
-                                   'disable_web_page_preview': 'true'}).encode()
+                                   'disable_web_page_preview': 'true', 'disable_notification': 'false' if sesli else 'true'}).encode()
     urllib.request.urlopen('https://api.telegram.org/bot' + cfg['bot_token'] + '/sendMessage', veri, timeout=30).read()
 
 def main():
@@ -395,11 +395,16 @@ def main():
     ilk = not gor
     yeni, hatalar = [], []
     na = []
+    aninda = []  # 2026-12-03: telefona ANINDA (sesli) giden tek grup; geri kalan sadece günlük özete girer
+    def aninda_mi(key, puan):
+        return key.startswith(('patla:', 'ffe:')) or (key.startswith('usgs:') and puan >= 14)             or (key.startswith('gdacs:') and puan >= 16) or (key.startswith('pns:') and puan >= 17)
     for kaynak in (yagis_rekor, saha_hasar, nehir_rekor, wpc_yuksek, nws, nwps, trends, dunya, rakip, avrupa, na_haber, na_deprem, na_rakip, na_youtube):
         try:
             for puan, key, baslik, detay, url in (kaynak() or []):
                 if key not in gor:
                     gor[key] = DAY; (na if key.startswith('na:') else yeni).append((puan, baslik, detay, url))
+                    if not key.startswith('na:') and aninda_mi(key, puan):
+                        aninda.append((puan, baslik, detay, url))
         except Exception as e:
             hatalar.append(f'{kaynak.__name__}: {e}')
     # günün adayları (günde en az 2 video hedefi): puan>=13 olanlar biriktirilir
@@ -418,16 +423,20 @@ def main():
     gor = {k: v for k, v in gor.items() if tut(k, v)}
     yeni.sort(key=lambda x: -x[0])
     zaman = datetime.now(TR).strftime('%d.%m %H:%M')
-    if yeni:
-        parca = [f'🌧️ <b>DÜNYA AFET RADARI</b> {zaman}' + (' (ilk tarama, şu an açık olanlar)' if ilk else '')]
-        for puan, b, dt, u in yeni[:12]:
+    # 2026-12-03 kullanıcı: 'çok gereksiz bildirim, önemlileri kaçırdım' -> 15 dk'lık liste mesajı kaldırıldı.
+    # Telefona anında sadece BÜYÜK OLAY (rakip patlıyor, Flash Flood Emergency, M7+, GDACS kırmızı, rekor yağış).
+    # Diğer puan>=13 adaylar 09:00/17:00 özetinde; puan<13 ve Avrupa (NA artık ABD evergreen) telefona gitmez.
+    aninda.sort(key=lambda x: -x[0])
+    if aninda and not ilk:
+        parca = [f'🚨🚨 <b>BÜYÜK OLAY — HEMEN BAK</b> {zaman}']
+        for puan, b, dt, u in aninda[:5]:
             parca.append(f'\n<b><a href="{html.escape(u)}">{html.escape(b)}</a></b>' + (f'\n{html.escape(dt)}' if dt else ''))
         mesaj = '\n'.join(parca)
         print(mesaj)
         if not DRY:
             gonder(mesaj[:4000])
     else:
-        print(zaman, 'yeni yok')
+        print(zaman, f'{len(yeni)} yeni (özete), anında yok')
     if na:
         na.sort(key=lambda x: -x[0])
         parca = [f'🇪🇺 <b>NATURE ALERT — AVRUPA RADARI</b> {zaman}' + (' (ilk tarama)' if ilk else '')]
@@ -435,15 +444,14 @@ def main():
             parca.append(f'\n<b><a href="{html.escape(u)}">{html.escape(b)}</a></b>' + (f'\n{html.escape(dt)}' if dt else ''))
         mesaj = '\n'.join(parca)
         print(mesaj)
-        if not DRY:
-            gonder(mesaj[:4000])
+        # NA Avrupa telefona GÖNDERİLMEZ (2026-12-03)
     # Günlük 'hayattayım' mesajı (TR 10:00 sonrası ilk tarama): sessizlik = bozuk mu sorusu olmasın
     if datetime.now(TR).hour >= 10 and gor.get('_nabiz') != DAY:
         gor['_nabiz'] = DAY
         nabiz = f'✅ Dünya radarı (ABD + NATURE ALERT Avrupa haber/deprem/GWN/YouTube + GDACS) çalışıyor ({zaman}). Son 24 saatte {len([1 for k,v in gor.items() if not k.startswith("_") and v == DAY])} uyarı. Büyük olay olunca yazarım.'
         print(nabiz)
         if not DRY:
-            gonder(nabiz)
+            gonder(nabiz, sesli=False)
     # GÜNÜN KONULARI: TR 09:00 ve 17:00 sonrası ilk tarama, en iyi 3 aday (günde en az 2 video)
     h = datetime.now(TR).hour
     eksik = [d for d in (9, 17) if h >= d and f'_ozet_{DAY}_{d}' not in gor]
@@ -453,7 +461,7 @@ def main():
         if True:
             ad = sorted(gor.get('_aday_' + DAY, []) + gor.get('_aday_' + (NOW - timedelta(days=1)).strftime('%Y-%m-%d'), []), key=lambda x: -x[0])[:3]
             if ad:
-                m = f'🎬 <b>GÜNÜN KONULARI</b> {zaman} — hedef en az 2 video\n' + '\n'.join(
+                m = f'🎬 <b>BUGÜN YAPILACAK KONULAR</b> {zaman} — en iyi 3 aday\n' + '\n'.join(
                     f'{i}. <a href="{html.escape(u)}">{html.escape(b)}</a>' for i, (p, b, u) in enumerate(ad, 1))
             else:
                 m = f'🎬 <b>GÜNÜN KONULARI</b> {zaman}: ölçülmüş büyük olay yok. Seri devamı veya GWN tutanına bak.'
