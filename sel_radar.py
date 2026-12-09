@@ -397,7 +397,7 @@ def main():
     na = []
     aninda = []  # 2026-12-03: telefona ANINDA (sesli) giden tek grup; geri kalan sadece günlük özete girer
     def aninda_mi(key, puan):
-        return key.startswith(('patla:', 'ffe:')) or (key.startswith('usgs:') and puan >= 14)             or (key.startswith('gdacs:') and puan >= 16) or (key.startswith('pns:') and puan >= 17)
+        return key.startswith('ffe:') or (key.startswith('usgs:') and puan >= 14)             or (key.startswith('gdacs:') and puan >= 16) or (key.startswith('pns:') and puan >= 17)
     for kaynak in (yagis_rekor, saha_hasar, nehir_rekor, wpc_yuksek, nws, nwps, trends, dunya, rakip, avrupa, na_haber, na_deprem, na_rakip, na_youtube):
         try:
             for puan, key, baslik, detay, url in (kaynak() or []):
@@ -428,7 +428,7 @@ def main():
     # Diğer puan>=13 adaylar 09:00/17:00 özetinde; puan<13 ve Avrupa (NA artık ABD evergreen) telefona gitmez.
     aninda.sort(key=lambda x: -x[0])
     if aninda and not ilk:
-        parca = [f'🚨🚨 <b>BÜYÜK OLAY — HEMEN BAK</b> {zaman}']
+        parca = [f'🚨🚨 <b>BÜYÜK AFET</b> {zaman}']
         for puan, b, dt, u in aninda[:5]:
             parca.append(f'\n<b><a href="{html.escape(u)}">{html.escape(b)}</a></b>' + (f'\n{html.escape(dt)}' if dt else ''))
         mesaj = '\n'.join(parca)
@@ -450,8 +450,7 @@ def main():
         gor['_nabiz'] = DAY
         nabiz = f'✅ Dünya radarı (ABD + NATURE ALERT Avrupa haber/deprem/GWN/YouTube + GDACS) çalışıyor ({zaman}). Son 24 saatte {len([1 for k,v in gor.items() if not k.startswith("_") and v == DAY])} uyarı. Büyük olay olunca yazarım.'
         print(nabiz)
-        if not DRY:
-            gonder(nabiz, sesli=False)
+        # 2026-12-09: günlük 'çalışıyorum' mesajı telefona gönderilmez
     # GÜNÜN KONULARI: TR 09:00 ve 17:00 sonrası ilk tarama, en iyi 3 aday (günde en az 2 video)
     h = datetime.now(TR).hour
     eksik = [d for d in (9, 17) if h >= d and f'_ozet_{DAY}_{d}' not in gor]
@@ -466,8 +465,7 @@ def main():
             else:
                 m = f'🎬 <b>GÜNÜN KONULARI</b> {zaman}: ölçülmüş büyük olay yok. Seri devamı veya GWN tutanına bak.'
             print(m)
-            if not DRY:
-                gonder(m)
+            # 2026-12-09 kullanıcı: video fikri/günün konuları gelmesin, sadece büyük afet -> gönderilmez
     if hatalar:
         print('HATA:', hatalar)
     if not DRY:
